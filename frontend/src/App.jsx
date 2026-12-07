@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import Header from './components/Header';
 import Sidebar from './components/Sidebar';
@@ -7,14 +7,19 @@ import ProtectedRoute from './components/ProtectedRoute';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import NotFoundPage from './pages/NotFoundPage';
+import { authApi, taskApi } from './api/apiClient';
 
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const TasksPage = lazy(() => import('./pages/TasksPage'));
 
 function App() {
-  const [darkMode, setDarkMode] = useState(false);
+  const [darkMode, setDarkMode] = useState(
+    () => localStorage.getItem('theme') === 'dark'
+  );
   const [user, setUser] = useState(null);
-  const [authLoading, setAuthLoading] = useState(false);
+  const [authLoading, setAuthLoading] = useState(() =>
+    Boolean(localStorage.getItem('token'))
+  );
   const [tasks, setTasks] = useState([]);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksError, setTasksError] = useState('');
@@ -23,53 +28,146 @@ function App() {
   const [cacheInfo, setCacheInfo] = useState(null);
   const [notification, setNotification] = useState(null);
 
-  const toggleTheme = () => setDarkMode((prev) => !prev);
+  const toggleTheme = () => {
+    setDarkMode((prev) => {
+      const next = !prev;
+      localStorage.setItem('theme', next ? 'dark' : 'light');
+      return next;
+    });
+  };
 
-  const showNotification = (type, message) => {
+  const showNotification = useCallback((type, message) => {
     setNotification({ type, message });
     setTimeout(() => setNotification(null), 4000);
-  };
+  }, []);
 
-  // Placeholder handlers before backend integration in Step 7
-  const handleLogin = async ({ email }) => {
-    setUser({ name: email.split('@')[0], email });
-    showNotification('success', 'Logged in successfully.');
-  };
-
-  const handleRegister = async ({ name, email }) => {
-    setUser({ name, email });
-    showNotification('success', 'Registered successfully.');
-  };
-
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
+    localStorage.removeItem('token');
     setUser(null);
     setTasks([]);
     setCacheInfo(null);
+    setTasksError('');
     showNotification('success', 'Logged out successfully.');
+  }, [showNotification]);
+
+  const fetchTasks = useCallback(async () => {
+    setTasksLoading(true);
+    setTasksError('');
+    try {
+      const data = await taskApi.getAll();
+      setTasks(data.tasks || []);
+      if (data.source) {
+        setCacheInfo({
+          source: data.source,
+          responseTimeMs: data.responseTimeMs,
+        });
+      }
+    } catch (err) {
+      if (err.status === 401) {
+        localStorage.removeItem('token');
+        setUser(null);
+        showNotification('error', err.message || 'Session expired. Please log in again.');
+        return;
+      }
+      setTasksError(err.message || 'Failed to load tasks.');
+    } finally {
+      setTasksLoading(false);
+    }
+  }, [showNotification]);
+
+  // Preserve login state across browser refresh
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) {
+      setAuthLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await authApi.me();
+        if (!cancelled) {
+          setUser(data.user);
+          fetchTasks();
+        }
+      } catch (err) {
+        if (!cancelled) {
+          if (err.status === 401) {
+            localStorage.removeItem('token');
+            setUser(null);
+          } else {
+            // Backend unreachable while token exists: keep token and surface error
+            setTasksError(err.message);
+          }
+        }
+      } finally {
+        if (!cancelled) setAuthLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchTasks]);
+
+  const handleLogin = async (credentials) => {
+    const data = await authApi.login(credentials);
+    localStorage.setItem('token', data.token);
+    setUser(data.user);
+    showNotification('success', `Welcome back, ${data.user.name}!`);
+    await fetchTasks();
+  };
+
+  const handleRegister = async (payload) => {
+    const data = await authApi.register(payload);
+    localStorage.setItem('token', data.token);
+    setUser(data.user);
+    showNotification('success', 'Account created successfully!');
+    await fetchTasks();
   };
 
   const handleCreateTask = async (formData) => {
     setSubmitting(true);
-    const newTask = { ...formData, _id: Date.now().toString() };
-    setTasks((prev) => [newTask, ...prev]);
-    setSubmitting(false);
-    showNotification('success', 'Task created.');
-    return true;
+    try {
+      await taskApi.create(formData);
+      showNotification('success', 'Task created successfully.');
+      await fetchTasks();
+      return true;
+    } catch (err) {
+      showNotification('error', err.message || 'Failed to create task.');
+      return false;
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleUpdateTask = async (id, formData) => {
     setSubmitting(true);
-    setTasks((prev) => prev.map((t) => (t._id === id ? { ...t, ...formData } : t)));
-    setSubmitting(false);
-    showNotification('success', 'Task updated.');
-    return true;
+    try {
+      await taskApi.update(id, formData);
+      showNotification('success', 'Task updated successfully.');
+      await fetchTasks();
+      return true;
+    } catch (err) {
+      showNotification('error', err.message || 'Failed to update task.');
+      return false;
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleDeleteTask = async (id) => {
     setDeletingId(id);
-    setTasks((prev) => prev.filter((t) => t._id !== id));
-    setDeletingId(null);
-    showNotification('success', 'Task deleted.');
+    try {
+      await taskApi.remove(id);
+      showNotification('success', 'Task deleted successfully.');
+      await fetchTasks();
+    } catch (err) {
+      showNotification('error', err.message || 'Failed to delete task.');
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const ProtectedLayout = ({ children }) => (
@@ -149,7 +247,7 @@ function App() {
               tasks={tasks}
               loading={tasksLoading}
               error={tasksError}
-              onRetry={() => {}}
+              onRetry={fetchTasks}
               cacheInfo={cacheInfo}
             />
           </ProtectedLayout>
@@ -163,7 +261,7 @@ function App() {
               tasks={tasks}
               loading={tasksLoading}
               error={tasksError}
-              onRetry={() => {}}
+              onRetry={fetchTasks}
               onCreateTask={handleCreateTask}
               onUpdateTask={handleUpdateTask}
               onDeleteTask={handleDeleteTask}
