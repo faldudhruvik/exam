@@ -1,21 +1,19 @@
 const express = require('express');
+const {
+  getTasks,
+  createTask,
+  updateTask,
+  deleteTask,
+} = require('../controllers/taskController');
+const { protect } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
-router.get('/', (req, res) => {
-  res.status(501).json({ message: 'Get tasks endpoint not yet implemented' });
-});
+router.use(protect);
 
-router.post('/', (req, res) => {
-  res.status(501).json({ message: 'Create task endpoint not yet implemented' });
-});
-
-router.put('/:id', (req, res) => {
-  res.status(501).json({ message: 'Update task endpoint not yet implemented' });
-});
-
-router.delete('/:id', (req, res) => {
-  res.status(501).json({ message: 'Delete task endpoint not yet implemented' });
-});
+router.get('/', getTasks);
+router.post('/', createTask);
+router.put('/:id', updateTask);
+router.delete('/:id', deleteTask);
 
 module.exports = router;

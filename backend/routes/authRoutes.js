@@ -1,17 +1,11 @@
 const express = require('express');
+const { register, login, getMe } = require('../controllers/authController');
+const { protect } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
-router.post('/register', (req, res) => {
-  res.status(501).json({ message: 'Register endpoint not yet implemented' });
-});
-
-router.post('/login', (req, res) => {
-  res.status(501).json({ message: 'Login endpoint not yet implemented' });
-});
-
-router.get('/me', (req, res) => {
-  res.status(501).json({ message: 'Current user endpoint not yet implemented' });
-});
+router.post('/register', register);
+router.post('/login', login);
+router.get('/me', protect, getMe);
 
 module.exports = router;
