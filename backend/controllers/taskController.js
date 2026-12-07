@@ -1,10 +1,44 @@
 const Task = require('../models/Task');
+const {
+  cache,
+  getTaskCacheKey,
+  invalidateUserTasksCache,
+} = require('../utils/cache');
 
 async function getTasks(req, res, next) {
+  const startNs = process.hrtime.bigint();
   try {
-    const tasks = await Task.find({ userId: req.user._id }).sort({ createdAt: -1 });
+    const cacheKey = getTaskCacheKey(req.user._id);
+    const cachedTasks = cache.get(cacheKey);
+
+    if (cachedTasks) {
+      const responseTimeMs = Number(process.hrtime.bigint() - startNs) / 1e6;
+      console.log(
+        `[CACHE HIT] GET /api/tasks for user ${req.user._id} in ${responseTimeMs.toFixed(2)} ms`
+      );
+      return res.status(200).json({
+        success: true,
+        source: 'cache',
+        responseTimeMs: Number(responseTimeMs.toFixed(2)),
+        count: cachedTasks.length,
+        tasks: cachedTasks,
+      });
+    }
+
+    const tasks = await Task.find({ userId: req.user._id })
+      .sort({ createdAt: -1 })
+      .lean();
+    cache.set(cacheKey, tasks);
+
+    const responseTimeMs = Number(process.hrtime.bigint() - startNs) / 1e6;
+    console.log(
+      `[CACHE MISS / DB] GET /api/tasks for user ${req.user._id} in ${responseTimeMs.toFixed(2)} ms`
+    );
+
     res.status(200).json({
       success: true,
+      source: 'database',
+      responseTimeMs: Number(responseTimeMs.toFixed(2)),
       count: tasks.length,
       tasks,
     });
@@ -25,6 +59,8 @@ async function createTask(req, res, next) {
       dueDate,
       userId: req.user._id,
     });
+
+    invalidateUserTasksCache(req.user._id);
 
     res.status(201).json({
       success: true,
@@ -52,6 +88,8 @@ async function updateTask(req, res, next) {
       });
     }
 
+    invalidateUserTasksCache(req.user._id);
+
     res.status(200).json({
       success: true,
       task,
@@ -74,6 +112,8 @@ async function deleteTask(req, res, next) {
         message: 'Task not found or you are not authorized to delete it.',
       });
     }
+
+    invalidateUserTasksCache(req.user._id);
 
     res.status(200).json({
       success: true,
