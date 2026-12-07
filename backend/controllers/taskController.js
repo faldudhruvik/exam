@@ -1,4 +1,5 @@
 const Task = require('../models/Task');
+const taskEmitter = require('../utils/eventEmitter');
 const {
   cache,
   getTaskCacheKey,
@@ -62,6 +63,12 @@ async function createTask(req, res, next) {
 
     invalidateUserTasksCache(req.user._id);
 
+    taskEmitter.emit('taskCreated', {
+      taskId: task._id.toString(),
+      title: task.title,
+      userId: req.user._id.toString(),
+    });
+
     res.status(201).json({
       success: true,
       task,
@@ -114,6 +121,12 @@ async function deleteTask(req, res, next) {
     }
 
     invalidateUserTasksCache(req.user._id);
+
+    taskEmitter.emit('taskDeleted', {
+      taskId: task._id.toString(),
+      title: task.title,
+      userId: req.user._id.toString(),
+    });
 
     res.status(200).json({
       success: true,
